@@ -1,0 +1,16 @@
+# Proposes updates as pull requests. The app itself has no packages to update:
+# what ages is the Node.js base image and the actions CI runs on.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: daily
+    # Stay on Node.js 22 (the line the app is tested on); patch releases carry the security fixes.
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

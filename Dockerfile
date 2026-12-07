@@ -1,4 +1,8 @@
-FROM node:22-alpine
+# An exact version, not "22-alpine": the server keeps whatever base image it
+# pulled first and never fetches a newer one for the same tag, so Node.js
+# security releases only arrive when this line changes. Dependabot proposes the
+# new version (.github/dependabot.yml).
+FROM node:22.23.5-alpine3.23
 # Pick up security fixes for the base system, and remove the package managers:
 # the app has no dependencies to install, so npm, corepack and yarn (and the
 # libraries they bundle) are only something to keep patched.
@@ -7,7 +11,7 @@ FROM node:22-alpine
 # the last real run are not picked up by an ordinary deploy. Changing
 # PATCHED_ON makes the next deploy run it again: set it to today's date when the
 # image scan reports a fix available upstream.
-ARG PATCHED_ON=2026-11-25
+ARG PATCHED_ON=2026-12-07
 RUN echo "system packages refreshed for ${PATCHED_ON}" && apk upgrade --no-cache \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
            /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg /root/.npm

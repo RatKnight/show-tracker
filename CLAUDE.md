@@ -51,6 +51,11 @@ These were stated by the owner and still stand.
 - When the panel's image scan reports "fix available upstream", set `PATCHED_ON` in
   the `Dockerfile` to today's date and ship it. The build reuses its cached
   `apk upgrade` step otherwise, so an ordinary deploy does not pick up the fix.
+- The base image is pinned to an exact Node.js version (`FROM node:22.x.y-alpine3.z`),
+  because the server never re-pulls a tag it already has. Node.js security releases
+  arrive only by changing that line. Dependabot (`.github/dependabot.yml`) opens a PR
+  for each new version; check the Node.js security post it relates to, run the tests,
+  bump `PATCHED_ON` in the same PR, and merge.
 
 ## How the pieces fit
 
