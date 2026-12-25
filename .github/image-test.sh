@@ -5,7 +5,7 @@
 set -euo pipefail
 
 NAME=show-tracker-image-test
-KEY=image-test-key-not-a-secret
+KEY=image-test-key-that-protects-nothing-real
 say() { echo "== $*"; }
 fail() { echo "FAILED: $*"; docker logs "$NAME" 2>&1 | tail -40 || true; exit 1; }
 cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; docker volume rm "$NAME" >/dev/null 2>&1 || true; }
