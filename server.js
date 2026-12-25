@@ -777,6 +777,9 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
         // What an account may do: be an admin, or just hand out invites.
         case 'POST /api/admin/role': {
           const body = await readJson(req);
+          // Checked again now that the request has been read: two admins removing each other
+          // at the same moment must not leave the site without one.
+          if (!u.admin || data.users[u.id] !== u) throw new HttpError(403, 'Only an admin can do that.');
           const target = typeof body.id === 'string' && Object.hasOwn(data.users, body.id) ? data.users[body.id] : null;
           if (!target) throw new HttpError(400, 'Unknown user.');
           if (typeof body.admin === 'boolean' && body.admin !== target.admin) {

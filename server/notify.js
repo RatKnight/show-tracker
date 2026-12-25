@@ -1,7 +1,7 @@
 // Alert delivery: ntfy (phone/desktop push) and a Discord webhook.
 import { lookup } from 'node:dns';
 import { request } from 'node:https';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 
 const DISCORD_RE = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/;
 
@@ -58,16 +58,25 @@ export function discordPayloads(messages) {
   return out;
 }
 
+const PUBLIC_V6 = new BlockList();
+PUBLIC_V6.addSubnet('2000::', 3, 'ipv6');
+// Inside the public range, but carrying an IPv4 address (Teredo, 6to4) or reserved for documentation.
+const EMBEDS_V4 = new BlockList();
+for (const [net, bits] of [['2001::', 32], ['2002::', 16], ['2001:db8::', 32]]) EMBEDS_V4.addSubnet(net, bits, 'ipv6');
+
 /** Loopback, private-network, link-local and similar addresses. */
 export function isPrivateAddress(ip) {
   if (isIP(ip) === 4) {
     const [a, b] = ip.split('.').map(Number);
     return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
   }
-  const v6 = ip.toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
+  // IPv6 can spell a private IPv4 address in many ways (::ffff:7f00:1, 64:ff9b::7f00:1, ...),
+  // so instead of listing the bad ones, only ordinary public addresses are let through.
+  // (The dotted form is what a system resolver returns for an IPv4-only host: judge the IPv4 part.)
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
   if (mapped) return isPrivateAddress(mapped[1]);
-  return v6 === '::' || v6 === '::1' || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6);
+  const bare = ip.replace(/%.*$/, '');
+  return !PUBLIC_V6.check(bare, 'ipv6') || EMBEDS_V4.check(bare, 'ipv6');
 }
 
 /**
