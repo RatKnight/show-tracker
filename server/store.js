@@ -54,6 +54,7 @@ export function makeUser(fields) {
     watched: [],
     progress: {}, // anime show key -> every episode up to this number is watched
     muted: [],
+    alertModes: {}, // show key -> { mode: 'premiere' | 'complete', since }; absent means every episode ('none' is `muted`)
     dismissed: [],
     outbox: [],
     reminded: [],
@@ -174,6 +175,7 @@ export function openStore(dir, { dataKey = '' } = {}) {
     lastError: null,
     lastSnapshotDay: null,
     lastBackupEmail: 0,
+    status: {}, // when things last worked, for the admin's status panel; never who or which show
     staleAlerted: false, // admins have been told that schedule updates are failing
     ...saved,
     site: { backupEmail: true, healthAlerts: true, ...saved.site },

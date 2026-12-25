@@ -11,6 +11,11 @@
 // too, or the entry appears in English.
 export const CHANGES = [
   {
+    id: '2026-12-25',
+    title: 'Choose what each show tells you',
+    items: ['On My shows, every show now has its own notification choice: every episode, premieres only, when the season is complete, or none. Shows you had muted stay silent.', 'New seasons added to your list automatically notify you the same way as the season before.'],
+  },
+  {
     id: '2026-11-15',
     title: 'Show Tracker in your language',
     items: ['The app is now available in French, German, Norwegian, Spanish, Portuguese and Italian. It follows your browser’s language; to pick another, go to Settings → Language.', 'Titles of shows stay as the schedule sources list them.'],

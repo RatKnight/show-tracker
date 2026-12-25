@@ -2,10 +2,11 @@
 // around the clock and sends alerts. No dependencies beyond Node itself.
 import { createServer } from 'node:http';
 import { randomBytes, randomInt } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SERVICES, animeSeason } from './app/js/core.js';
+import { ALERT_MODES, SERVICES, animeSeason } from './app/js/core.js';
 import { openStore, makeUser } from './server/store.js';
 import { createPusher, cleanSubscription } from './server/push.js';
 import { languageOf, say } from './server/i18n.js';
@@ -59,6 +60,19 @@ const securityHeaders = (req) => ({
   ...(req.viaHttps ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
 });
 
+/** What this copy of the app is made of. The dates are written while the image is built (see Dockerfile). */
+function buildInfo() {
+  const read = (file) => {
+    try {
+      return readFileSync(file, 'utf8').trim().slice(0, 40) || null;
+    } catch {
+      return null; // not running from the image
+    }
+  };
+  const commit = /^[0-9a-f]{7,40}$/.exec(process.env.SOURCE_COMMIT || '');
+  return { node: process.version, openssl: process.versions.openssl, alpine: read('/etc/alpine-release'), builtAt: read('/etc/show-tracker-built'), patchedAt: read('/etc/show-tracker-patched'), commit: commit ? commit[0].slice(0, 7) : null };
+}
+
 class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -86,6 +100,8 @@ async function readJson(req, limit = 64 * 1024) {
 
 export function createApp({ dataDir, dataKey = '', sources = liveSources, send = sendAlerts, pushPost, pause = (ms) => new Promise((r) => setTimeout(r, ms)), sendFile = sendDiscordFile, mailer = createMailer(), publicUrl = '', trustProxy = false, now = Date.now } = {}) {
   const store = openStore(dataDir, { dataKey });
+  const startedAt = now();
+  const build = buildInfo();
   const { data } = store;
   // Push services want a contact for whoever sends: the site's own address.
   const pusher = createPusher({ store, subject: /^https:\/\//.test(publicUrl) ? publicUrl : 'mailto:admin@show-tracker.invalid', post: pushPost, now });
@@ -250,6 +266,7 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
     watched: u.watched,
     progress: u.progress,
     muted: u.muted,
+    alertModes: Object.fromEntries(Object.entries(u.alertModes).map(([key, { mode }]) => [key, mode])),
     // Which tracked shows are seasons of the same series: show key -> { id, title }.
     series: tracker.seriesOf(u),
   });
@@ -292,6 +309,16 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
     movies: movies(),
     site: data.site,
     lastBackupEmail: data.lastBackupEmail || null,
+    // What is running and when things last worked. Days and channels only, nothing about anyone's list.
+    status: {
+      ...build,
+      startedAt,
+      lastRefresh: data.lastRefresh || null,
+      refreshError: data.lastError || null,
+      snapshotDay: data.lastSnapshotDay || null,
+      dubsAt: data.dubsAt || null,
+      ...data.status,
+    },
     users: users()
       .map((x) => ({ id: x.id, username: x.username, admin: x.admin, canInvite: x.canInvite, createdAt: x.createdAt, mfa: hasMfa(x) }))
       .sort((a, b) => a.createdAt - b.createdAt),
@@ -346,10 +373,12 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
   async function warm() {
     if (warming) return;
     warming = true;
+    const failed = [];
     const stage = async (name, work) => {
       try {
         await work();
       } catch (e) {
+        failed.push(name);
         console.error(`Fetching ahead (${name}) failed:`, e.message);
       }
     };
@@ -420,6 +449,7 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
       }
       // What is no longer on any page, or has since been tracked, is let go after three days.
       for (const key of Object.keys(data.shelf)) if (data.catalog[key] || now() - data.shelf[key].at > 72 * HOUR) delete data.shelf[key];
+      data.status.fetchAhead = { at: now(), failed };
       store.save();
     } finally {
       warming = false;
@@ -938,6 +968,19 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
         return reply(200, publicState(u));
       }
 
+      // What to be notified about for one show: 'all', 'premiere', 'complete' or 'none'.
+      case 'POST /api/shows/alerts': {
+        const { key, mode } = await readJson(req);
+        if (typeof key !== 'string' || !Object.hasOwn(u.shows, key)) throw new HttpError(400, 'Unknown show.');
+        if (!ALERT_MODES.includes(mode)) throw new HttpError(400, 'Unknown choice.');
+        u.muted = u.muted.filter((k) => k !== key);
+        if (mode === 'none') u.muted.push(key);
+        if (mode === 'all' || mode === 'none') delete u.alertModes[key];
+        else if (u.alertModes[key]?.mode !== mode) u.alertModes[key] = { mode, since: now() };
+        store.save();
+        return reply(200, publicState(u));
+      }
+
       case 'GET /api/export': {
         const day = new Date(now()).toISOString().slice(0, 10);
         res.writeHead(200, {
@@ -960,6 +1003,7 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
         u.watched = [...new Set([...u.watched, ...backup.watched])].slice(-5000);
         for (const [k, n] of Object.entries(backup.progress)) if (Object.hasOwn(u.shows, k)) u.progress[k] = Math.max(u.progress[k] || 0, n);
         u.muted = [...new Set([...u.muted, ...backup.muted])].filter((k) => Object.hasOwn(u.shows, k));
+        for (const [k, mode] of Object.entries(backup.alertModes)) if (Object.hasOwn(u.shows, k) && !u.alertModes[k]) u.alertModes[k] = { mode, since: now() };
         u.dismissed = [...new Set([...u.dismissed, ...backup.dismissed])].slice(-2000);
         if (Array.isArray(backup.settings.services)) u.settings.services = backup.settings.services.filter((x) => Object.hasOwn(SERVICES, x));
         store.save();
@@ -1219,7 +1263,7 @@ export function createApp({ dataDir, dataKey = '', sources = liveSources, send =
       case 'POST /api/test-alert': {
         if (!u.settings.ntfyUrl && !u.settings.discordWebhook && !u.pushSubs.length) throw new HttpError(400, 'Turn on notifications on a device, or add an ntfy topic or Discord webhook first.');
         const test = [{ title: 'Show Tracker', body: say(languageOf(u), 'Test alert — delivery is working.'), at: now() }];
-        const errors = [...(await send(u.settings, test)), ...(await pusher.send(u, test))];
+        const errors = await tracker.deliver(u, test);
         if (errors.length) throw new HttpError(502, errors.join('; '));
         return reply(200, { ok: true });
       }

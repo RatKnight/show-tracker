@@ -211,6 +211,8 @@ export function normalizeTvmaze(s, now = Date.now()) {
     status: TVMAZE_STATUS[s.status] || s.status || 'Unknown',
     year: s.premiered ? Number(s.premiered.slice(0, 4)) : null,
     imdb: s.externals?.imdb || null,
+    // How many episodes each season is planned to have, where known.
+    seasonTotals: Object.fromEntries((s._embedded?.seasons || []).filter((x) => x.episodeOrder > 0).map((x) => [x.number, x.episodeOrder])),
     note: null,
     streams,
     episodes,
@@ -300,6 +302,74 @@ export function collectAlerts(shows, alerted, now = Date.now()) {
     }
   }
   return out.sort((a, b) => a.ep.airsAt - b.ep.airsAt);
+}
+
+// ---- per-show alert choices
+
+/** 'all' (every episode), 'premiere' (first episode of a season), 'complete' (once, when a season is all out), 'none'. */
+export const ALERT_MODES = ['all', 'premiere', 'complete', 'none'];
+/** A season with no known length counts as over after this long without a new episode. */
+export const SEASON_GAP = 21 * DAY;
+
+export const isFilm = (show) => show.kind === 'Movie' || show.format === 'Movie';
+
+/** Where an episode sits: { season, number, dub }, or null for specials and film releases. */
+export function episodePlace(show, ep) {
+  const tail = ep.id.slice(show.key.length + 1);
+  if (show.source === 'anilist') {
+    const m = /^(dub:)?(\d+)$/.exec(tail);
+    return m && { season: null, number: Number(m[2]), dub: Boolean(m[1]) };
+  }
+  const m = /^(\d+)x(\d+)$/.exec(tail);
+  return m && { season: Number(m[1]), number: Number(m[2]), dub: false };
+}
+const seasonLength = (show, place) => (show.source === 'anilist' ? show.total : show.seasonTotals?.[place.season]) || null;
+const isLast = (show, place) =>
+  !show.episodes.some((e) => {
+    const p = episodePlace(show, e);
+    return p && p.season === place.season && p.dub === place.dub && p.number > place.number;
+  });
+
+/** Should this episode airing notify someone with this choice? ('complete' is announced by seasonsCompleted instead.) */
+export function alertWanted(mode, show, ep) {
+  if (mode === 'none') return false;
+  if (mode === 'all' || isFilm(show)) return true;
+  return mode === 'premiere' && episodePlace(show, ep)?.number === 1;
+}
+
+/** Should there be a heads-up before this episode? As above, and for 'complete' before a known finale. */
+export function reminderWanted(mode, show, ep) {
+  if (mode !== 'complete' || isFilm(show)) return alertWanted(mode, show, ep);
+  const place = episodePlace(show, ep);
+  const total = place && seasonLength(show, place);
+  return Boolean(total) && place.number >= total && isLast(show, place);
+}
+
+/**
+ * Seasons of a show that are all out: [{ id, at, season, total, sure }].
+ * Certain when the last episode of a known number is out, or the source says the
+ * show is finished. Otherwise a TV season counts as over after SEASON_GAP without
+ * a new episode (sure: false); one known to have episodes left never does.
+ */
+export function seasonsCompleted(show, now = Date.now()) {
+  if (isFilm(show)) return [];
+  const latest = new Map();
+  for (const ep of show.episodes) {
+    const place = episodePlace(show, ep);
+    if (!place || ep.airsAt > now) continue;
+    const group = `${place.season ?? ''}${place.dub ? ':dub' : ''}`;
+    if (!latest.has(group) || latest.get(group).place.number < place.number) latest.set(group, { place, at: ep.airsAt });
+  }
+  const out = [];
+  for (const [group, { place, at }] of latest) {
+    if (!isLast(show, place)) continue;
+    const total = seasonLength(show, place);
+    const done = { id: `complete:${show.key}:${group}`, season: place.season };
+    if (total && place.number >= total) out.push({ ...done, at, total: Math.max(total, place.number), sure: true });
+    else if (show.status === 'Finished' && !place.dub) out.push({ ...done, at, total: null, sure: true });
+    else if (!total && show.source === 'tvmaze' && now - at >= SEASON_GAP) out.push({ ...done, at: at + SEASON_GAP, total: null, sure: false });
+  }
+  return out;
 }
 
 /** Which of the user's services carry this show. */

@@ -47,6 +47,7 @@ document.documentElement.lang = LANG;
 const PATTERNS = [
   [/^Episode (\d+)$/, 'Episode {0}'],
   [/^Season (\d+)$/, 'Season {0}'],
+  [/^Season (\d+) complete$/, 'Season {0} complete'],
   [/^New season of (.+)$/, 'New season of {0}'],
   [/^in (\d+[dhm](?: \d+[hm])?)$/, 'in {0}'],
 ];

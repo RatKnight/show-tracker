@@ -22,6 +22,7 @@ export function buildBackup(user, catalog, now = Date.now()) {
     watched: user.watched,
     progress: user.progress,
     muted: user.muted,
+    alertModes: Object.fromEntries(Object.entries(user.alertModes).map(([key, { mode }]) => [key, mode])),
     dismissed: user.dismissed,
     settings,
   };
@@ -43,6 +44,11 @@ export function readBackup(input) {
         .slice(0, 1000),
     ),
     muted: strings(input.muted, 1000),
+    alertModes: Object.fromEntries(
+      Object.entries(input.alertModes && typeof input.alertModes === 'object' ? input.alertModes : {})
+        .filter(([k, mode]) => k.length <= 80 && ['premiere', 'complete'].includes(mode))
+        .slice(0, 1000),
+    ),
     dismissed: strings(input.dismissed, 2000),
     settings: input.settings && typeof input.settings === 'object' ? input.settings : {},
   };

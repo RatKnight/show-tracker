@@ -39,7 +39,7 @@ around the clock, and sends the alerts, so nothing has to be open on your PC.
   marks episodes you finish on Crunchyroll as watched here. See
   [extension/README.md](extension/README.md).
 - **Alert timing** – send alerts as episodes air or as one daily summary, set quiet
-  hours, get a heads-up before an episode airs, and mute individual shows.
+  hours, get a heads-up before an episode airs, and choose per show what to be notified about: every episode, premieres only, when the season is complete, or nothing.
 - **Backups** – a daily copy of the (encrypted) data file on the server
   (`/data/backups`, last 14 days); a weekly e-mail of that file to the admin as an
   off-site copy (when e-mail is set up and data is encrypted); a per-person

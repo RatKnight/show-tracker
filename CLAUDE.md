@@ -48,6 +48,11 @@ These were stated by the owner and still stand.
 - The panel's API token expired around 2026-11-25 (it was issued for 30 days), so
   panel requests now get 401. Until the owner issues a new one, a deploy can only be
   checked from outside: `https://shows.ratknight.com/healthz` and the served files.
+- **Admin → Status** shows the image's build and patch dates, the Node.js version and when
+  each background job last worked. Without a panel token, ask the owner to read it after
+  a deploy. The commit appears only if the panel passes `SOURCE_COMMIT` to the container.
+- CI's `image` job (`.github/image-test.sh`) builds the Dockerfile and runs it: page files,
+  account setup, encryption, health check, clean stop, data kept across a restart.
 - When the panel's image scan reports "fix available upstream", set `PATCHED_ON` in
   the `Dockerfile` to today's date and ship it. The build reuses its cached
   `apk upgrade` step otherwise, so an ordinary deploy does not pick up the fix.
@@ -88,6 +93,12 @@ so adding a field there is enough for existing accounts. Daily encrypted snapsho
 **Tracker** (`server/tracker.js`): the once-a-minute tick. Refreshes schedules,
 works out alerts per person, honours quiet hours and the daily digest, sends
 through ntfy, Discord and Web Push.
+- Each show has an alert choice: every episode, premieres only, when the season is
+  complete, or none. `muted` holds "none"; `alertModes` holds the middle two. The rules are
+  in `app/js/core.js` (`alertWanted`, `reminderWanted`, `seasonsCompleted`). It controls
+  what is sent; the Alerts tab lists every episode regardless.
+- `data.status` feeds the Admin status. For alerts it keeps the day and channel only: an
+  exact time could be matched with what aired then, which would leak someone's list.
 
 **Accounts and security** (`server/auth.js`, `server/webauthn.js`):
 - scrypt passwords; stateless signed session cookie; passkeys as a second step;
