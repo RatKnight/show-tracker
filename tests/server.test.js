@@ -2071,3 +2071,45 @@ test('http: permissions: an admin can let someone invite, or make them an admin;
   assert.equal((await ann.req('GET', '/api/admin/users')).status, 403);
   assert.equal((await bob.req('POST', '/api/admin/role', { id: 'u000000', admin: true })).status, 400);
 });
+
+test('private-network guard: no IPv6 spelling of a private address gets through; public addresses do', async () => {
+  const { isPrivateAddress, sendAlerts } = await import('../server/notify.js');
+  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '::', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '::7f00:1', '64:ff9b::7f00:1', '64:ff9b:1::a00:1', '2002:7f00:1::', '2001::1', 'fd00::1', 'fe80::1', 'fe80::1%eth0', 'fec0::1', 'ff02::1', '0:0:0:0:0:ffff:7f00:1']) assert.ok(isPrivateAddress(ip), ip);
+  for (const ip of ['1.1.1.1', '8.8.4.4', '2606:4700:4700::1111', '2a01:4f8::1', '2001:4860:4860::8888']) assert.ok(!isPrivateAddress(ip), ip);
+  for (const host of ['[::ffff:127.0.0.1]', '[::127.0.0.1]', '[64:ff9b::10.0.0.1]']) {
+    const errors = await sendAlerts({ ntfyUrl: `https://${host}/topic`, discordWebhook: '' }, [{ title: 'x', body: 'y', at: 1 }]);
+    assert.match(errors[0], /private network/, host);
+  }
+});
+
+test('http: two admins removing each other at the same moment still leaves one', async (t) => {
+  const { setupCode, client, store, base } = await serve(t);
+  const ann = client('198.51.100.1');
+  await ann.req('POST', '/api/setup', { username: 'ann', password: 'password-ann', code: setupCode });
+  await ann.unlockAdmin('password-ann');
+  const bob = client('198.51.100.2');
+  await bob.req('POST', '/api/signup', { token: (await ann.req('POST', '/api/admin/invites', {})).body.token, username: 'bob', password: 'password-bob' });
+  const [a, b] = ['ann', 'bob'].map((n) => Object.values(store.data.users).find((x) => x.username === n));
+  await ann.req('POST', '/api/admin/role', { id: b.id, admin: true });
+  await bob.unlockAdmin('password-bob');
+  // Both requests are let in, and only then does either body finish arriving.
+  const { request } = await import('node:http');
+  const slow = (c, id) => {
+    const body = JSON.stringify({ id, admin: false });
+    let finish;
+    const done = new Promise((resolve, reject) => {
+      const r = request(`${base}/api/admin/role`, { method: 'POST', headers: { Origin: base, Cookie: `${c.cookie}; ${c.admin}`, 'Content-Type': 'application/json', 'Content-Length': body.length } }, (res) => (res.resume(), resolve(res.statusCode)));
+      r.on('error', reject);
+      r.write(body.slice(0, 5));
+      finish = () => r.end(body.slice(5));
+    });
+    return { done, finish: () => finish() };
+  };
+  const one = slow(ann, b.id);
+  const two = slow(bob, a.id);
+  await new Promise((r) => setTimeout(r, 150));
+  one.finish();
+  two.finish();
+  assert.deepEqual((await Promise.all([one.done, two.done])).sort(), [200, 403]);
+  assert.equal([a, b].filter((x) => x.admin).length, 1);
+});
