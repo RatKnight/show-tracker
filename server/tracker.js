@@ -3,7 +3,7 @@
 // Schedules live once in a shared catalog; each user holds only the keys of the
 // shows they track plus their own alerts, watched marks and settings. Every
 // function that touches personal data takes the user it acts for.
-import { collectAlerts, myStreams, serviceId, PAST_WINDOW } from '../app/js/core.js';
+import { alertWanted, collectAlerts, myStreams, reminderWanted, seasonsCompleted, serviceId, PAST_WINDOW } from '../app/js/core.js';
 import { computeDiscover, buildSeries, withFranchiseRoots } from './discover.js';
 import { localClock, inQuietHours, summarize } from './timing.js';
 import { languageOf, say, sayLabel } from './i18n.js';
@@ -274,6 +274,12 @@ export function createTracker({ store, sources, send, push = async () => [], sen
     return where ? say(lang, '{label} is out on {where}', { label, where }) : say(lang, '{label} is out', { label });
   };
 
+  const completeText = (c, lang) => {
+    if (!c.sure) return say(lang, 'Season {s} looks complete: no new episode for three weeks', { s: c.season });
+    if (!c.total) return say(lang, 'The season is complete');
+    return c.season ? say(lang, 'Season {s} is complete: all {n} episodes are out', { s: c.season, n: c.total }) : say(lang, 'The season is complete: all {n} episodes are out', { n: c.total });
+  };
+
   const snapshotOf = (show) => ({ key: show.key, title: show.title, image: show.image, url: show.url, streams: show.streams, kind: show.kind });
 
   function pushAlert(u, entry) {
@@ -281,8 +287,30 @@ export function createTracker({ store, sources, send, push = async () => [], sen
     u.alerts.length = Math.min(u.alerts.length, MAX_ALERTS);
   }
 
+  /** Send on every channel someone has set up. Returns error texts. */
+  async function deliver(u, messages) {
+    const sent = await send(u.settings, messages).catch((e) => [`ntfy: ${e.message}`, `Discord: ${e.message}`]);
+    const hadDevices = u.pushSubs.length > 0;
+    const pushed = await push(u, messages).catch((e) => [e.message]);
+    // For the status panel: per channel, the day one last went out or failed. Only the day and
+    // the channel, since an exact time could be matched with what aired then.
+    const day = new Date(now()).toISOString().slice(0, 10);
+    const note = (channel, used, ok) => {
+      if (used) ((data.status.alerts ||= {})[channel] ||= {})[ok ? 'ok' : 'failed'] = day;
+    };
+    note('ntfy', u.settings.ntfyUrl, !sent.some((e) => e.startsWith('ntfy')));
+    note('discord', u.settings.discordWebhook, !sent.some((e) => e.startsWith('Discord')));
+    // (No devices left afterwards means every one of them had been switched off.)
+    note('push', hadDevices && (pushed.length || u.pushSubs.length), !pushed.length);
+    store.save();
+    return [...sent, ...pushed];
+  }
+
+  /** What someone wants to be notified about for a show. */
+  const modeOf = (u, key) => (u.muted.includes(key) ? 'none' : u.alertModes[key]?.mode || 'all');
+
   async function sendNow(u, messages) {
-    const errors = [...(await send(u.settings, messages)), ...(await push(u, messages))];
+    const errors = await deliver(u, messages);
     if (errors.length) {
       u.lastError = `Alert delivery failed — ${errors.join('; ')}`;
       store.save();
@@ -317,31 +345,41 @@ export function createTracker({ store, sources, send, push = async () => [], sen
   }
 
   async function checkAlerts(u) {
-    const fresh = collectAlerts(showsOf(u), new Set(u.alerted), now());
-    if (!fresh.length) return [];
+    const list = showsOf(u);
+    const known = new Set(u.alerted);
+    const fresh = collectAlerts(list, known, now());
+    // Seasons that are now all out, for shows where that is what was asked for. Only ones
+    // completed since the choice was made: choosing it is not a reason to announce old news.
+    const complete = list.flatMap((show) => {
+      const choice = u.alertModes[show.key];
+      if (modeOf(u, show.key) !== 'complete') return [];
+      return seasonsCompleted(show, now())
+        .filter((c) => !known.has(c.id) && c.at > Math.max(choice.since, show.addedAt || 0))
+        .map((c) => ({ show, c }));
+    });
+    if (!fresh.length && !complete.length) return [];
     for (const { show, ep } of fresh) {
       u.alerted.push(ep.id);
       // The show is snapshotted so the alert still renders if it is removed later.
       pushAlert(u, { showKey: show.key, show: snapshotOf(show), ep, read: false });
     }
+    for (const { show, c } of complete) {
+      u.alerted.push(c.id);
+      pushAlert(u, { showKey: show.key, show: snapshotOf(show), ep: { id: c.id, label: c.season ? `Season ${c.season} complete` : 'Season complete', airsAt: c.at }, read: false });
+    }
     u.alerted = u.alerted.slice(-2000);
     store.save();
 
-    queue(
-      u,
-      fresh.map(({ show, ep }) => {
-        const mine = myStreams(show, u.settings.services);
-        const where = mine.map((s) => s.name).join(', ');
-        return {
-          title: show.title,
-          body: releaseText(ep, where, languageOf(u)),
-          url: mine[0]?.url || show.url,
-          image: show.image,
-          at: ep.airsAt,
-          showKey: show.key,
-        };
-      }),
-    );
+    const lang = languageOf(u);
+    const message = (show, at, body) => {
+      const mine = myStreams(show, u.settings.services);
+      return { title: show.title, body: body(mine.map((s) => s.name).join(', ')), url: mine[0]?.url || show.url, image: show.image, at, showKey: show.key };
+    };
+    // Every episode is listed in the app; which ones also notify is the show's own setting.
+    queue(u, [
+      ...fresh.filter(({ show, ep }) => alertWanted(modeOf(u, show.key), show, ep)).map(({ show, ep }) => message(show, ep.airsAt, (where) => releaseText(ep, where, lang))),
+      ...complete.map(({ show, c }) => message(show, c.at, () => completeText(c, lang))),
+    ]);
     await flush(u);
     return fresh;
   }
@@ -356,7 +394,7 @@ export function createTracker({ store, sources, send, push = async () => [], sen
       for (const ep of show.episodes) {
         if (ep.dateOnly || done.has(ep.id) || ep.airsAt <= now() || ep.airsAt - lead > now()) continue;
         u.reminded.push(ep.id);
-        if (!u.muted.includes(show.key)) due.push({ show, ep });
+        if (reminderWanted(modeOf(u, show.key), show, ep)) due.push({ show, ep });
       }
     }
     if (!due.length) return;
@@ -396,7 +434,14 @@ export function createTracker({ store, sources, send, push = async () => [], sen
       const wanted = found.sequels.filter((s) => s.fresh && !u.dismissed.includes(s.key) && !u.shows[s.key]);
       if (wanted.length) {
         await addMany(u, wanted.map((s) => ({ source: 'anilist', id: s.id })), { discover: false });
-        for (const s of wanted) if (u.shows[s.key]) adopted.add(s.key);
+        for (const s of wanted) {
+          if (!u.shows[s.key]) continue;
+          adopted.add(s.key);
+          // It notifies the way the season it follows does.
+          const mode = modeOf(u, s.fromKey);
+          if (mode === 'none') u.muted.push(s.key);
+          else if (mode !== 'all') u.alertModes[s.key] = { mode, since: now() };
+        }
       }
     }
     u.discover = { ...found, series: buildSeries(showsOf(u), found.links), updatedAt: now() };
@@ -566,6 +611,7 @@ export function createTracker({ store, sources, send, push = async () => [], sen
     store.save();
     const day = new Date(now()).toISOString().slice(0, 10);
     const file = readFileSync(store.file);
+    let sent = 0;
     for (const u of to) {
       await mailer
         .send({
@@ -574,11 +620,14 @@ export function createTracker({ store, sources, send, push = async () => [], sen
           text: `Hi ${u.username},\n\nAttached is this week's copy of the Show Tracker data file (${Object.keys(data.users).length} accounts). It is encrypted: restoring it needs the DATA_KEY the site runs with, so keep that somewhere safe too.\n\nTo restore: stop the app, put this file in the data folder as state.json, and start the app with the same DATA_KEY.\n\nYou can switch these e-mails off in the Admin tab.`,
           attachments: [{ filename: `show-tracker-state-${day}.json`, content: file }],
         })
+        .then(() => sent++)
         .catch((e) => {
           u.lastError = `Weekly backup e-mail failed — ${e.message}`;
           store.save();
         });
     }
+    data.status.backupEmail = { at: now(), ok: sent === to.length };
+    store.save();
   }
 
   /**
@@ -595,8 +644,7 @@ export function createTracker({ store, sources, send, push = async () => [], sen
       ? { title: 'Show Tracker: schedule updates are failing', body: `No successful update for over 3 hours. ${data.lastError || ''}`.trim() }
       : { title: 'Show Tracker: schedule updates are working again', body: 'Updates recovered.' };
     for (const u of admins()) {
-      await send(u.settings, [{ ...message, at: now() }]).catch(() => {});
-      await push(u, [{ ...message, at: now() }]).catch(() => {});
+      await deliver(u, [{ ...message, at: now() }]);
       if (mailer.enabled && u.email) await mailer.send({ to: u.email, subject: message.title, text: `Hi ${u.username},\n\n${message.body}\n\nYou can switch these alerts off in the Admin tab.` }).catch(() => {});
     }
   }
@@ -675,6 +723,7 @@ export function createTracker({ store, sources, send, push = async () => [], sen
     checkAlerts,
     flush,
     refreshDiscover,
+    deliver,
     addMany,
     runBackups,
     /** Concurrent callers share one refresh. */
@@ -697,6 +746,7 @@ export function createTracker({ store, sources, send, push = async () => [], sen
       delete u.shows[key];
       delete u.progress[key];
       u.muted = u.muted.filter((k) => k !== key);
+      delete u.alertModes[key];
       // Remembered, so a season that was removed is not added back automatically.
       if (had && !u.dismissed.includes(key)) u.dismissed = [...u.dismissed, key].slice(-2000);
       if (u.discover?.series) delete u.discover.series[key];

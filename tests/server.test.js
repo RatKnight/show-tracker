@@ -497,7 +497,7 @@ test('backup leaves out secrets; snapshots copy the data file and are pruned', a
   for (const secret of [user.auth.hash, store.data.secret, user.feedToken, user.sessionKey, 'private-topic', 'webhooks/1/abc']) assert.ok(!text.includes(secret), `backup must not contain ${secret}`);
   assert.deepEqual(readBackup(JSON.parse(text)).shows, [{ source: 'anilist', id: 1, addedAt: user.shows['anilist:1'].addedAt }]);
   assert.throws(() => readBackup({ shows: [] }), /not a Show Tracker backup/);
-  assert.deepEqual(readBackup({ app: 'show-tracker', shows: [{ source: 'evil', id: 1 }, null], watched: [1, 'ok'] }), { shows: [], watched: ['ok'], progress: {}, muted: [], dismissed: [], settings: {} });
+  assert.deepEqual(readBackup({ app: 'show-tracker', shows: [{ source: 'evil', id: 1 }, null], watched: [1, 'ok'] }), { shows: [], watched: ['ok'], progress: {}, muted: [], alertModes: {}, dismissed: [], settings: {} });
 
   for (let i = 1; i <= 16; i++) writeSnapshot(store, `2026-11-${String(i).padStart(2, '0')}`);
   const snaps = readdirSync(join(dir, 'backups')).sort();
@@ -2112,4 +2112,110 @@ test('http: two admins removing each other at the same moment still leaves one',
   two.finish();
   assert.deepEqual((await Promise.all([one.done, two.done])).sort(), [200, 403]);
   assert.equal([a, b].filter((x) => x.admin).length, 1);
+});
+
+test('season completion: known length, finished shows, quiet gaps, films and specials', async () => {
+  const { seasonsCompleted, alertWanted, reminderWanted, normalizeTvmaze } = await import('../app/js/core.js');
+  const now = Date.UTC(2026, 11, 20);
+  const tv = (list, extra = {}) => ({ key: 'tvmaze:1', source: 'tvmaze', kind: 'TV', status: 'Airing', seasonTotals: { 2: 8 }, episodes: list.map(([id, days]) => ({ id: `tvmaze:1:${id}`, airsAt: now + days * DAY })), ...extra });
+  const ids = (show) => seasonsCompleted(show, now).map((c) => [c.season, c.total, c.sure]);
+  assert.deepEqual(ids(tv([['2x7', -8], ['2x8', -1]])), [[2, 8, true]]);
+  assert.deepEqual(ids(tv([['2x8', 1]])), [], 'not before the last episode is out');
+  assert.deepEqual(ids(tv([['2x7', -29]])), [], 'a break in a season known to have episodes left is not the end');
+  assert.deepEqual(ids(tv([['2x8', -1], ['2x9', 6]])), [], 'more were added than planned');
+  assert.deepEqual(ids(tv([['3x5', -22]])), [[3, null, false]], 'unknown length: three weeks of nothing');
+  assert.deepEqual(ids(tv([['3x5', -20]])), []);
+  assert.deepEqual(ids(tv([['3x5', -22], ['3x6', 2]])), [], 'another one is scheduled');
+  assert.deepEqual(ids(tv([['3x5', -2]], { status: 'Finished' })), [[3, null, true]]);
+  assert.deepEqual(ids(tv([['2xsp99', -1]])), [], 'a special is not a season');
+  const anime = { key: 'anilist:5', source: 'anilist', kind: 'Anime', format: 'TV', status: 'Airing', total: 12, episodes: [{ id: 'anilist:5:12', airsAt: now - DAY }, { id: 'anilist:5:dub:9', airsAt: now - DAY, dub: true }] };
+  assert.deepEqual(seasonsCompleted(anime, now).map((c) => c.id), ['complete:anilist:5:'], 'the dub is behind and counted on its own');
+  assert.deepEqual(seasonsCompleted({ ...anime, format: 'Movie', total: 1, episodes: [{ id: 'anilist:5:1', airsAt: now - DAY }] }, now), []);
+
+  const [first, finale, special, mid] = [{ id: 'tvmaze:1:2x1' }, { id: 'tvmaze:1:2x8' }, { id: 'tvmaze:1:2xsp9' }, { id: 'tvmaze:1:2x4' }];
+  const show = tv([]);
+  assert.deepEqual([first, finale, special, mid].map((e) => alertWanted('premiere', show, e)), [true, false, false, false]);
+  assert.ok([first, finale, special, mid].every((e) => alertWanted('all', show, e) && !alertWanted('none', show, e) && !alertWanted('complete', show, e)));
+  assert.deepEqual([first, finale, mid].map((e) => reminderWanted('complete', show, e)), [false, true, false]);
+  const film = { key: 'tmdb:3', source: 'tmdb', kind: 'Movie', episodes: [] };
+  assert.ok(alertWanted('premiere', film, { id: 'tmdb:3:cinema' }) && !alertWanted('none', film, { id: 'tmdb:3:cinema' }));
+  assert.deepEqual(normalizeTvmaze({ id: 1, name: 'X', _embedded: { episodes: [], seasons: [{ number: 1, episodeOrder: 9 }, { number: 2, episodeOrder: null }] } }).seasonTotals, { 1: 9 });
+});
+
+test('per-show alerts: the choice decides what is sent; the app still lists everything', async () => {
+  const { sent, sources, user, tracker, clock, start } = rig();
+  const bodies = () => sent.flat().map((m) => `${m.title}: ${m.body}`);
+  // Two episodes, the second being the last of the season.
+  sources.fetchAnime = async (ids) => ids.map((id) => ({ ...fakeShow(id, { t: start }), total: 2, episodes: [1, 2].map((n) => ({ id: `anilist:${id}:${n}`, label: `Episode ${n}`, airsAt: start + n * DAY })) }));
+  for (const id of [1, 2, 3, 4]) await tracker.addShow(user, 'anilist', id);
+  user.settings.autoTrackSeasons = false;
+  user.alertModes = { 'anilist:2': { mode: 'premiere', since: start }, 'anilist:3': { mode: 'complete', since: start } };
+  user.muted = ['anilist:4'];
+  clock.t = start + DAY + 60_000;
+  await tracker.tick();
+  assert.deepEqual(bodies().sort(), ['Show 1: Episode 1 is out on Crunchyroll', 'Show 2: Episode 1 is out on Crunchyroll']);
+  assert.equal(user.alerts.length, 4, 'all four are listed in the app');
+  sent.length = 0;
+  clock.t = start + 2 * DAY + 60_000;
+  await tracker.tick();
+  assert.deepEqual(bodies().sort(), ['Show 1: Episode 2 is out on Crunchyroll', 'Show 3: The season is complete: all 2 episodes are out']);
+  assert.ok(user.alerts.some((a) => a.ep.label === 'Season complete' && a.showKey === 'anilist:3'));
+  sent.length = 0;
+  // Announced once; and choosing it after the finale does not announce old news.
+  user.alertModes['anilist:1'] = { mode: 'complete', since: clock.t };
+  clock.t += 60_000;
+  await tracker.tick();
+  assert.deepEqual(bodies(), []);
+  tracker.removeShow(user, 'anilist:3');
+  assert.equal(user.alertModes['anilist:3'], undefined);
+});
+
+test('per-show alerts: a season added automatically notifies the way the one before it does', async () => {
+  for (const [mode, check] of [
+    ['premiere', (u) => assert.equal(u.alertModes['anilist:10'].mode, 'premiere')],
+    ['none', (u) => assert.ok(u.muted.includes('anilist:10'))],
+    ['all', (u) => assert.ok(!u.muted.length && !u.alertModes['anilist:10'])],
+  ]) {
+    const { sources, user, tracker, clock } = rig();
+    await tracker.addShow(user, 'anilist', 1);
+    await tracker.refreshDiscover(user);
+    if (mode === 'none') user.muted = ['anilist:1'];
+    else if (mode !== 'all') user.alertModes['anilist:1'] = { mode, since: 0 };
+    sources.related.set(1, { sequels: [media(10, 'One S2', 'NOT_YET_RELEASED')], recs: [] });
+    clock.t += HALF_DAY;
+    await tracker.refreshDiscover(user);
+    assert.ok(user.shows['anilist:10'], mode);
+    check(user);
+  }
+});
+
+test('http: per-show alert choice, backup of it, and the admin status', async (t) => {
+  const { setupCode, client, store } = await serve(t);
+  const ann = client('198.51.100.1');
+  await ann.req('POST', '/api/setup', { username: 'ann', password: 'password-ann', code: setupCode });
+  await ann.req('POST', '/api/shows', { source: 'anilist', id: 5 });
+  const pick = async (mode, key = 'anilist:5') => ann.req('POST', '/api/shows/alerts', { key, mode });
+  assert.deepEqual((await pick('complete')).body.alertModes, { 'anilist:5': 'complete' });
+  const exported = (await ann.req('GET', '/api/export')).body;
+  assert.deepEqual(exported.alertModes, { 'anilist:5': 'complete' });
+  const none = (await pick('none')).body;
+  assert.deepEqual([none.alertModes, none.muted], [{}, ['anilist:5']]);
+  const all = (await pick('all')).body;
+  assert.deepEqual([all.alertModes, all.muted], [{}, []]);
+  assert.equal((await pick('sometimes')).status, 400);
+  assert.equal((await pick('all', 'anilist:404')).status, 400);
+  assert.equal((await pick('all', '__proto__')).status, 400);
+  assert.deepEqual((await ann.req('POST', '/api/import', exported)).body.alertModes, { 'anilist:5': 'complete' });
+
+  await ann.req('PUT', '/api/settings', { ntfyUrl: 'https://ntfy.sh/topic-for-the-test' });
+  assert.equal((await ann.req('POST', '/api/test-alert')).status, 200);
+  assert.equal((await ann.req('GET', '/api/admin/users')).status, 403, 'the status is behind the admin gate');
+  await ann.unlockAdmin('password-ann');
+  const { status } = (await ann.req('GET', '/api/admin/users')).body;
+  assert.equal(status.node, process.version);
+  assert.deepEqual(status.alerts, { ntfy: { ok: new Date().toISOString().slice(0, 10) } }, 'the day and the channel, nothing more');
+  assert.ok(status.startedAt > 0);
+  // Nothing in it says who was notified or about what.
+  store.data.users[Object.keys(store.data.users)[0]].alertModes['anilist:5'] = { mode: 'premiere', since: 0 };
+  assert.ok(!/anilist|Show 5/.test(JSON.stringify((await ann.req('GET', '/api/admin/users')).body.status)));
 });

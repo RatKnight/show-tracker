@@ -183,7 +183,7 @@ export async function fetchAnime(ids, now = Date.now(), { urgent = false } = {})
 
 /** Full details + episode list for one TVmaze show. */
 export async function fetchTv(id, now = Date.now()) {
-  return normalizeTvmaze(await tvmaze(`/shows/${id}?embed=episodes`), now);
+  return normalizeTvmaze(await tvmaze(`/shows/${id}?embed[]=episodes&embed[]=seasons`), now);
 }
 
 /**

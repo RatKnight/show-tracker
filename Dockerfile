@@ -15,13 +15,15 @@ FROM node:22.24.0-alpine
 # image scan reports a fix available upstream.
 ARG PATCHED_ON=2026-12-25
 RUN echo "system packages refreshed for ${PATCHED_ON}" && apk upgrade --no-cache \
+ && date -u +%FT%TZ > /etc/show-tracker-patched \
  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
            /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg /root/.npm
 WORKDIR /app
 COPY package.json server.js ./
 COPY server ./server
 COPY app ./app
-RUN mkdir /data && chown node:node /data
+# (The build date is shown in the Admin status panel. It comes after the app files, so it changes whenever they do.)
+RUN mkdir /data && chown node:node /data && date -u +%FT%TZ > /etc/show-tracker-built
 ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
 VOLUME /data
 EXPOSE 3000

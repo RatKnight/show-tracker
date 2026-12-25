@@ -20,3 +20,11 @@ jobs:
       - run: npm test
       - name: Check that the browser and extension scripts parse
         run: for f in app/js/*.js extension/*.js; do node --check "$f"; done
+
+  # The server builds the image from the Dockerfile; this catches one that does not build or run.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: .github/image-test.sh

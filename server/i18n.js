@@ -34,6 +34,10 @@ const TABLES = {
     'If you asked for this, there is nothing to do. If you did not, get in touch with them.': 'Si vous l’avez demandé, il n’y a rien à faire. Sinon, contactez cette personne.',
     "The site admin ({admin}) made you an admin of the site.": "L’administrateur du site ({admin}) vous a nommé administrateur du site.",
     "The site admin ({admin}) removed your admin rights.": "L’administrateur du site ({admin}) vous a retiré vos droits d’administrateur.",
+    "The season is complete": "La saison est complète",
+    "The season is complete: all {n} episodes are out": "La saison est complète : les {n} épisodes sont sortis",
+    "Season {s} is complete: all {n} episodes are out": "La saison {s} est complète : les {n} épisodes sont sortis",
+    "Season {s} looks complete: no new episode for three weeks": "La saison {s} semble complète : aucun nouvel épisode depuis trois semaines",
   },
   de: {
     'Episode {n}': 'Folge {n}',
@@ -66,6 +70,10 @@ const TABLES = {
     'If you asked for this, there is nothing to do. If you did not, get in touch with them.': 'Wenn du darum gebeten hast, musst du nichts tun. Falls nicht, melde dich bei dieser Person.',
     "The site admin ({admin}) made you an admin of the site.": "Der Administrator der Seite ({admin}) hat dich zum Administrator der Seite gemacht.",
     "The site admin ({admin}) removed your admin rights.": "Der Administrator der Seite ({admin}) hat dir die Administratorrechte entzogen.",
+    "The season is complete": "Die Staffel ist komplett",
+    "The season is complete: all {n} episodes are out": "Die Staffel ist komplett: Alle {n} Folgen sind da",
+    "Season {s} is complete: all {n} episodes are out": "Staffel {s} ist komplett: Alle {n} Folgen sind da",
+    "Season {s} looks complete: no new episode for three weeks": "Staffel {s} ist wohl komplett: seit drei Wochen keine neue Folge",
   },
   nb: {
     'Episode {n}': 'Episode {n}',
@@ -98,6 +106,10 @@ const TABLES = {
     'If you asked for this, there is nothing to do. If you did not, get in touch with them.': 'Hvis du ba om dette, trenger du ikke gjøre noe. Hvis ikke, ta kontakt med vedkommende.',
     "The site admin ({admin}) made you an admin of the site.": "Administratoren for nettstedet ({admin}) har gjort deg til administrator for nettstedet.",
     "The site admin ({admin}) removed your admin rights.": "Administratoren for nettstedet ({admin}) har fjernet administratorrettighetene dine.",
+    "The season is complete": "Sesongen er komplett",
+    "The season is complete: all {n} episodes are out": "Sesongen er komplett: alle {n} episodene er ute",
+    "Season {s} is complete: all {n} episodes are out": "Sesong {s} er komplett: alle {n} episodene er ute",
+    "Season {s} looks complete: no new episode for three weeks": "Sesong {s} ser ut til å være komplett: ingen ny episode på tre uker",
   },
   es: {
     'Episode {n}': 'Episodio {n}',
@@ -130,6 +142,10 @@ const TABLES = {
     'If you asked for this, there is nothing to do. If you did not, get in touch with them.': 'Si lo pediste tú, no tienes que hacer nada. Si no, ponte en contacto con esa persona.',
     "The site admin ({admin}) made you an admin of the site.": "El administrador del sitio ({admin}) te ha hecho administrador del sitio.",
     "The site admin ({admin}) removed your admin rights.": "El administrador del sitio ({admin}) te ha retirado los derechos de administrador.",
+    "The season is complete": "La temporada está completa",
+    "The season is complete: all {n} episodes are out": "La temporada está completa: ya han salido los {n} episodios",
+    "Season {s} is complete: all {n} episodes are out": "La temporada {s} está completa: ya han salido los {n} episodios",
+    "Season {s} looks complete: no new episode for three weeks": "La temporada {s} parece completa: ningún episodio nuevo en tres semanas",
   },
   pt: {
     'Episode {n}': 'Episódio {n}',
@@ -162,6 +178,10 @@ const TABLES = {
     'If you asked for this, there is nothing to do. If you did not, get in touch with them.': 'Se você pediu isso, não precisa fazer nada. Caso contrário, entre em contato com essa pessoa.',
     "The site admin ({admin}) made you an admin of the site.": "O administrador do site ({admin}) tornou você administrador do site.",
     "The site admin ({admin}) removed your admin rights.": "O administrador do site ({admin}) removeu seus direitos de administrador.",
+    "The season is complete": "A temporada está completa",
+    "The season is complete: all {n} episodes are out": "A temporada está completa: todos os {n} episódios já saíram",
+    "Season {s} is complete: all {n} episodes are out": "A temporada {s} está completa: todos os {n} episódios já saíram",
+    "Season {s} looks complete: no new episode for three weeks": "A temporada {s} parece completa: nenhum episódio novo em três semanas",
   },
   it: {
     'Episode {n}': 'Episodio {n}',
@@ -194,6 +214,10 @@ const TABLES = {
     'If you asked for this, there is nothing to do. If you did not, get in touch with them.': 'Se l’hai chiesto tu, non devi fare nulla. In caso contrario, contatta questa persona.',
     "The site admin ({admin}) made you an admin of the site.": "L’amministratore del sito ({admin}) ti ha reso amministratore del sito.",
     "The site admin ({admin}) removed your admin rights.": "L’amministratore del sito ({admin}) ha rimosso i tuoi diritti di amministratore.",
+    "The season is complete": "La stagione è completa",
+    "The season is complete: all {n} episodes are out": "La stagione è completa: tutti i {n} episodi sono usciti",
+    "Season {s} is complete: all {n} episodes are out": "La stagione {s} è completa: tutti i {n} episodi sono usciti",
+    "Season {s} looks complete: no new episode for three weeks": "La stagione {s} sembra completa: nessun nuovo episodio da tre settimane",
   },
 };
 

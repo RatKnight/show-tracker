@@ -1,11 +1,11 @@
 import { CHANGES } from './changes.js';
 import { LANG, LANGUAGES, LOCALE, T, tn, tr, translatePage } from './i18n.js';
-import { DAY, SERVICES, nextEpisode, episodesBetween, myStreams, dayKey, monthGrid, formatCountdown, isWatched, watchState } from './core.js';
+import { DAY, SERVICES, nextEpisode, episodesBetween, myStreams, dayKey, monthGrid, formatCountdown, isFilm, isWatched, watchState } from './core.js';
 
 // ---------------------------------------------------------------- state
 
 // Everything lives on the server; this is the copy last fetched from it.
-let state = { shows: {}, alerts: [], settings: { services: [], ntfyUrl: '', discordWebhook: '' }, lastRefresh: 0, lastError: null, feedToken: '', shareToken: null, watched: [], progress: {}, muted: [], series: {}, me: { username: '', admin: false, email: '', pendingEmail: null, passkeys: [], recoveryCodesLeft: 0, apiTokens: [], pushDevices: [], canInvite: false }, pushKey: '', mail: false, movies: false, dubs: false };
+let state = { shows: {}, alerts: [], settings: { services: [], ntfyUrl: '', discordWebhook: '' }, lastRefresh: 0, lastError: null, feedToken: '', shareToken: null, watched: [], progress: {}, muted: [], alertModes: {}, series: {}, me: { username: '', admin: false, email: '', pendingEmail: null, passkeys: [], recoveryCodesLeft: 0, apiTokens: [], pushDevices: [], canInvite: false }, pushKey: '', mail: false, movies: false, dubs: false };
 const ui = {
   tab: 'upcoming',
   added: new Set(), // keys of Discover tiles tracked during this visit
@@ -92,7 +92,7 @@ async function act(method, path, body) {
 }
 
 /** Requests that store a preference (as opposed to actions like marking an episode watched). */
-const SAVES = ['/api/settings', '/api/share', '/api/shows/mute', '/api/admin/site'];
+const SAVES = ['/api/settings', '/api/share', '/api/shows/alerts', '/api/admin/site'];
 
 /** A brief note in the bottom-right corner. */
 function toast(message) {
@@ -709,13 +709,29 @@ function viewWatchNext() {
   return out;
 }
 
+const MODE_NAMES = { all: 'Every episode', premiere: 'Premieres only', complete: 'When the season is complete', none: 'No notifications' };
+const alertMode = (show) => (state.muted.includes(show.key) ? 'none' : state.alertModes?.[show.key] || 'all');
+
+/** The choice of what to be notified about, for one show or for all seasons of one. */
+function alertPicker(title, list, onpick) {
+  const film = list.every(isFilm);
+  // A film has one release, so the choice is only whether to hear about it.
+  const modes = new Set(list.map((x) => (film && alertMode(x) !== 'none' ? 'all' : alertMode(x))));
+  const current = modes.size === 1 ? [...modes][0] : '';
+  return h(
+    'select',
+    { class: 'alert-mode', 'aria-label': T`Notifications for ${title}`, title: 'What to be notified about. Everything still appears in the app.', onchange: (e) => onpick(e.target.value) },
+    !current && h('option', { value: '', selected: true, disabled: true }, 'Differs by season'),
+    (film ? ['all', 'none'] : Object.keys(MODE_NAMES)).map((mode) => h('option', { value: mode, selected: mode === current }, film && mode === 'all' ? 'On release' : MODE_NAMES[mode])),
+  );
+}
+
 /** One tracked show (or one season inside a series) as a row. */
 function showRow(show, now, nested = false) {
   const next = nextEpisode(show, now);
   const nextText = next
     ? T`Next: ${next.label} · ${fmtShortDay.format(next.airsAt)}${next.dateOnly ? '' : `, ${fmtTime.format(next.airsAt)}`} (${formatCountdown(next.airsAt - now)})`
     : show.note || 'No upcoming episode announced';
-  const muted = state.muted.includes(show.key);
   return h(
     'div',
     { class: `row${nested ? ' nested' : ''}` },
@@ -725,17 +741,7 @@ function showRow(show, now, nested = false) {
       'div',
       { class: 'side' },
       badges(show, { kind: !nested }),
-      h(
-        'button',
-        {
-          class: 'btn quiet',
-          type: 'button',
-          'aria-pressed': String(muted),
-          title: 'Muted shows still appear in the app but send no notifications',
-          onclick: () => act('POST', '/api/shows/mute', { key: show.key, muted: !muted }),
-        },
-        muted ? 'Muted — unmute' : 'Mute',
-      ),
+      alertPicker(show.title, [show], (mode) => act('POST', '/api/shows/alerts', { key: show.key, mode })),
       h(
         'button',
         {
@@ -763,7 +769,6 @@ function seriesRow(title, seasons, now) {
   const nextText = next
     ? T`Next: ${lead.title} — ${next.label} · ${fmtShortDay.format(next.airsAt)}${next.dateOnly ? '' : `, ${fmtTime.format(next.airsAt)}`} (${formatCountdown(next.airsAt - now)})`
     : seasons.map((x) => x.note).find(Boolean) || 'No upcoming episode announced';
-  const allMuted = seasons.every((x) => state.muted.includes(x.key));
   const each = async (fn) => {
     try {
       for (const x of seasons) await fn(x);
@@ -795,16 +800,10 @@ function seriesRow(title, seasons, now) {
         },
         open ? 'Hide seasons' : 'Show seasons',
       ),
-      h(
-        'button',
-        {
-          class: 'btn quiet',
-          type: 'button',
-          'aria-pressed': String(allMuted),
-          onclick: () => each((x) => call('POST', '/api/shows/mute', { key: x.key, muted: !allMuted })),
-        },
-        allMuted ? 'Muted — unmute' : 'Mute',
-      ),
+      alertPicker(title, seasons, async (mode) => {
+        await each((x) => call('POST', '/api/shows/alerts', { key: x.key, mode }));
+        if (!ui.error) toast('Saved');
+      }),
       h(
         'button',
         {
@@ -848,7 +847,7 @@ function viewShows() {
 function viewAlerts() {
   const items = state.alerts;
   const out = [];
-  if (!state.settings.ntfyUrl && !state.settings.discordWebhook) {
+  if (!state.settings.ntfyUrl && !state.settings.discordWebhook && !state.me.pushDevices?.length) {
     out.push(
       h(
         'section',
@@ -1079,7 +1078,7 @@ function viewSettings() {
             T`Times use the time zone ${s.timeZone || 'UTC (not set)'}. `,
             s.timeZone !== deviceZone && h('button', { class: 'btn', type: 'button', onclick: () => saveTiming({ timeZone: deviceZone }) }, T`Use this device’s (${deviceZone})`),
           ),
-          h('p', { class: 'muted small' }, 'To silence a single show, use Mute on the My shows tab.'),
+          h('p', { class: 'muted small' }, 'Each show has its own choice on the My shows tab: every episode, premieres only, when the season is complete, or nothing. If a TV season’s length is not known, it counts as complete after three weeks without a new episode.'),
         );
       })(),
     ),
@@ -1734,6 +1733,42 @@ function viewAdminLocked() {
   );
 }
 
+/** What is running, and when each background job last worked. */
+function statusSection(a) {
+  const s = a.status;
+  const when = (t) => `${fmtShortDay.format(t)}, ${fmtTime.format(t)}`;
+  const day = (d) => fmtShortDay.format(new Date(`${d}T12:00:00`));
+  const HOUR = 60 * 60 * 1000;
+  // [name, what to say, whether it is a problem]
+  const rows = [
+    ['Running since', when(s.startedAt)],
+    s.builtAt && ['Image built', `${when(Date.parse(s.builtAt))}${s.commit ? ` · ${s.commit}` : ''}`],
+    ['Node.js', s.node],
+    ['System packages', [s.alpine && `Alpine ${s.alpine}`, s.patchedAt && `patched ${when(Date.parse(s.patchedAt))}`].filter(Boolean).join(' · ') || 'Not running from the image'],
+    ['Schedules', s.lastRefresh ? `Updated ${when(s.lastRefresh)}${s.refreshError ? ` · ${s.refreshError}` : ''}` : 'Not updated yet', Boolean(s.refreshError) || (s.lastRefresh && Date.now() - s.lastRefresh > 3 * HOUR)],
+    ['Discover pages', s.fetchAhead ? `Prepared ${when(s.fetchAhead.at)}${s.fetchAhead.failed.length ? ` · failed: ${s.fetchAhead.failed.join(', ')}` : ''}` : 'First run is within a minute of starting', Boolean(s.fetchAhead?.failed.length)],
+    ...[['push', 'Alerts to devices'], ['ntfy', 'Alerts by ntfy'], ['discord', 'Alerts by Discord']].map(([id, name]) => {
+      const c = s.alerts?.[id];
+      // The later of the two decides; on the same day a failure is worth seeing.
+      const bad = Boolean(c?.failed && (!c.ok || c.failed >= c.ok));
+      return [name, !c ? 'None sent yet' : [c.ok && `Last sent ${day(c.ok)}`, c.failed && `${c.ok ? 'last' : 'Last'} failure ${day(c.failed)}`].filter(Boolean).join(' · '), bad];
+    }),
+    ['Daily snapshot', s.snapshotDay ? day(s.snapshotDay) : 'None yet', false],
+    ['Backup e-mail', s.backupEmail ? `${s.backupEmail.ok ? 'Sent' : 'Failed'} ${when(s.backupEmail.at)}` : a.lastBackupEmail ? `Tried ${when(a.lastBackupEmail)}` : 'None sent yet', s.backupEmail?.ok === false],
+  ].filter(Boolean);
+  return h(
+    'section',
+    {},
+    h('h2', {}, 'Status'),
+    h(
+      'div',
+      { class: 'card' },
+      h('dl', { class: 'status' }, rows.map(([name, text, bad]) => [h('dt', {}, name), h('dd', { class: bad ? 'error' : null }, text)])),
+      h('p', { class: 'muted small' }, 'Alerts show only the day and the channel, for everyone together, so this says nothing about what anyone watches.'),
+    ),
+  );
+}
+
 function viewAdmin() {
   // First find out whether this session has been confirmed for admin work.
   load('adminGate', async () => (ui.adminGate = await call('GET', '/api/admin/unlock')));
@@ -1763,6 +1798,7 @@ function viewAdmin() {
     );
   const canMail = a?.mail && state.me.email;
   return [
+    a?.status && statusSection(a),
     a &&
       h(
         'section',
@@ -2571,7 +2607,7 @@ const TOUR = [
   { tab: 'next', title: 'Watch next', text: 'Where you are in each show. Tick off episodes as you watch them, or mark a whole show as caught up.' },
   { tab: 'calendar', title: 'Calendar', text: 'The same releases as a month view. Pick a day to see what airs on it.' },
   { tab: 'discover', title: 'Discover', text: 'Things to add: new seasons of shows you follow, suggestions based on your list, what is airing this season and next, popular TV and films, new arrivals on streaming, and films coming to cinemas.' },
-  { tab: 'shows', title: 'My shows', text: 'Everything you follow, with seasons of one series kept together. Mute a show to keep it listed without notifications, or remove it.' },
+  { tab: 'shows', title: 'My shows', text: 'Everything you follow, with seasons of one series kept together. Choose what each show notifies you about, or remove it.' },
   { tab: 'alerts', title: 'Alerts', text: 'A note appears here whenever a new episode airs or a new season is announced. The number on the tab counts the ones you have not read.' },
   { tab: 'settings', title: 'Settings', text: 'Tell the app which streaming services you have and which country you are in, choose subtitled or dubbed releases, and send alerts to your phone or Discord. Changes save by themselves.' },
   { tab: 'admin', title: 'Admin', text: 'Only admins see this tab. Invite people, manage their accounts and check the site’s health. It asks you to confirm it is you once each time you sign in.' },
@@ -2675,6 +2711,8 @@ function freshDiscover() {
 
 function setTab(id) {
   if (id === 'discover' && ui.tab !== 'discover' && ui.discoverStale) freshDiscover();
+  // The status there is only useful when it is current.
+  if (id === 'admin') delete ui.loading.admin;
   // Leaving the alerts tab marks what you saw there as read.
   if (ui.tab === 'alerts' && id !== 'alerts' && state.alerts.some((a) => !a.read)) {
     for (const a of state.alerts) a.read = true;
