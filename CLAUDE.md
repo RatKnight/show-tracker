@@ -51,11 +51,17 @@ These were stated by the owner and still stand.
 - When the panel's image scan reports "fix available upstream", set `PATCHED_ON` in
   the `Dockerfile` to today's date and ship it. The build reuses its cached
   `apk upgrade` step otherwise, so an ordinary deploy does not pick up the fix.
-- The base image is pinned to an exact Node.js version (`FROM node:22.x.y-alpine3.z`),
+- The base image is pinned to an exact Node.js version (`FROM node:22.x.y-alpine`, with
+  no Alpine version, or Dependabot stops finding updates when Alpine moves on),
   because the server never re-pulls a tag it already has. Node.js security releases
   arrive only by changing that line. Dependabot (`.github/dependabot.yml`) opens a PR
   for each new version; check the Node.js security post it relates to, run the tests,
-  bump `PATCHED_ON` in the same PR, and merge.
+  bump `PATCHED_ON` in the same PR, and merge. Silence is not proof there is nothing:
+  compare with nodejs.org/dist/index.json now and then.
+- Node.js 22 stops getting security fixes at the end of April 2027. Move to 24 before then.
+- GitHub: the built-in GitHub MCP tools are retired. Use `gh api` REST calls; `gh pr` and
+  other GraphQL commands are refused. `gh api repos/{owner}/{repo}/pulls/{n}/ccr/...`
+  covers draft state and review threads.
 
 ## How the pieces fit
 
@@ -155,7 +161,8 @@ Built and tested in simulation only. If the owner reports a problem, start here.
   session's transcript. Remind them if it comes up; it is theirs to do.
 - The hosting panel's API token (broad scope) has expired. A new one, if the owner
   wants deploy checks again, should be read-only if the panel allows it.
-- Three BusyBox findings in the image scan have no upstream fix and are not reachable.
+- The three BusyBox findings that had no upstream fix (CVE-2025-60876) were fixed by
+  Alpine in December 2026; they should be gone from the next image scan.
 - Ideas raised and not built: an agent on the server that looks for related shows
   using the owner's local model; Prime Video in the extension; a native Android shell
   for a Play Store listing.
